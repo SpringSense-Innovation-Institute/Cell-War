@@ -110,7 +110,7 @@ mkdir -p "$OUTDIR"
 # 挂上刚打好的补丁，把探针里的补丁号读回来。读到才算数。
 # 慢一分钟，换的是「热更能不能信」这件事有人真的验过。
 PROBE_DIR="$(mktemp -d)"
-cleanup() { rm -f "$CLASSES" "${LIVE_JSON:-}" "${LIVE_SIG:-}"; git worktree remove --force "$PROBE_DIR/wt" 2>/dev/null || true; rm -rf "$PROBE_DIR"; git worktree prune; }
+cleanup() { rm -f "$CLASSES"; git worktree remove --force "$PROBE_DIR/wt" 2>/dev/null || true; rm -rf "$PROBE_DIR"; git worktree prune; }
 trap cleanup EXIT
 echo
 echo "验一遍「装上之后代码真的换了」——照 $BASE 的树导一个包 …"
@@ -173,24 +173,15 @@ if [ "$DRY" = "1" ]; then
 fi
 scp -o BatchMode=yes -o ConnectTimeout=15 	"$OUTDIR/latest.json" "$OUTDIR/latest.json.sig" cellwar:/var/www/cellwar/ >/dev/null
 
-# 回读**线上那份**，走一遍客户端的判定。
-# 「文件传上去了」离「玩家会装」还差得远：验签不过 / 地址不在白名单 /
-# min_base 写错，客户端一律**安静地当没看见**（boot.gd 纪律 ②）——
-# 中间的失败一声不响。所以发完自己验，别留一个「要靠人记得跑」的检查。
-LIVE_JSON="$(mktemp)"
-LIVE_SIG="$(mktemp)"
-# **不要在这儿再 trap 一次** —— 那会顶掉上面带 worktree 清理的那个 cleanup，
-# 留下一个 git worktree 不删（下次跑 build_patch.sh 就会撞上「路径已存在」）。
-# cleanup 里已经把这两个临时文件算进去了。
+# 回读**线上那份**，站在客户端的位置走一遍（tools/check_feed.sh）：取 boot.gd 的 MANIFEST
+# （就是玩家请求的 https://cellwar.jiling.chat/cellwar/latest.json —— 2026-12-14 前这里回读的是明文 IP
+# 那个站点，两个站点同一个目录才一直没出事）、跑六条判定、按 manifest 下补丁包核 SHA-256。
+# 「文件传上去了」离「玩家会装」还差得远：验签不过 / 地址不在白名单 / min_base 写错，
+# 客户端一律**安静地当没看见**（boot.gd 纪律 ②）。所以发完自己验，别留一个「要靠人记得跑」的检查。
 echo
 echo "回读线上那份，按客户端的走法验一遍 …"
-STAMP="$(date +%s)"
-curl -fsS --max-time 30 "$HOST/latest.json?t=$STAMP" -o "$LIVE_JSON" || die "回读 latest.json 失败"
-curl -fsS --max-time 30 "$HOST/latest.json.sig?t=$STAMP" -o "$LIVE_SIG" || die "回读 latest.json.sig 失败"
-if ! "$GODOT" --headless --path game --script res://tests/patch_live.gd -- "$LIVE_JSON" "$LIVE_SIG" "$MIN_BASE"; then
-	die "线上那份客户端不认（哪一条不对看上面）。
+GODOT="$GODOT" bash tools/check_feed.sh || die "线上那份客户端不认（哪一条不对看上面）。
    包已经在服务器上了，但玩家收不到 —— 查清楚再告诉人。"
-fi
 
 echo
 echo "✔ 全部就位，客户端下次启动就能收到："
